@@ -3140,7 +3140,7 @@
             </refs>
           </subparagraph>
           <subparagraph id="art_40.par_2.sub_4" num="4" label="Article 40(2), fourth subparagraph" amended_by="M1">
-            <text>The Commission shall request, in accordance with Regulation (EU) No 1025/2012 of the European Parliament and of the Council ( ) and without undue delay, the European standardisation organisations to develop standardisation deliverables, including, as appropriate, harmonised standards, to facilitate the joint compliance and presumption of conformity with the requirements or obligations set out in Chapter III, Sections 2 and 3 of this Regulation, and the relevant requirements and obligations laid down in the Union harmonisation legislation listed in Annex I to this Regulation.</text>
+            <text>The Commission shall request, in accordance with Regulation (EU) No 1025/2012 of the European Parliament and of the Council and without undue delay, the European standardisation organisations to develop standardisation deliverables, including, as appropriate, harmonised standards, to facilitate the joint compliance and presumption of conformity with the requirements or obligations set out in Chapter III, Sections 2 and 3 of this Regulation, and the relevant requirements and obligations laid down in the Union harmonisation legislation listed in Annex I to this Regulation.</text>
             <refs>
               <ref type="annex" raw="Annex I" target="anx_I" resolved="true"/>
               <ref type="chapter" raw="Chapter III" target="cpt_III" resolved="true"/>
@@ -3742,7 +3742,7 @@
           </point>
         </paragraph>
         <paragraph id="art_51.par_2" num="2" label="Article 51(2)">
-          <text>A general-purpose AI model shall be presumed to have high impact capabilities pursuant to paragraph 1, point (a), when the cumulative amount of computation used for its training measured in floating point operations is greater than 10.</text>
+          <text>A general-purpose AI model shall be presumed to have high impact capabilities pursuant to paragraph 1, point (a), when the cumulative amount of computation used for its training measured in floating point operations is greater than 10^25.</text>
           <refs>
             <ref type="article" raw="paragraph 1, point (a)" target="art_51.par_1.pnt_a" resolved="true"/>
           </refs>
@@ -5668,7 +5668,7 @@
         <paragraph id="art_78.par_1" num="1" label="Article 78(1)">
           <text>The Commission, market surveillance authorities and notified bodies and any other natural or legal person involved in the application of this Regulation shall, in accordance with Union or national law, respect the confidentiality of information and data obtained in carrying out their tasks and activities in such a manner as to protect, in particular:</text>
           <point id="art_78.par_1.pnt_a" num="a" label="Article 78(1)(a)">
-            <text>the intellectual property rights and confidential business information or trade secrets of a natural or legal person, including source code, except in the cases referred to in Article 5 of Directive (EU) 2016/943 of the European Parliament and of the Council ( );</text>
+            <text>the intellectual property rights and confidential business information or trade secrets of a natural or legal person, including source code, except in the cases referred to in Article 5 of Directive (EU) 2016/943 of the European Parliament and of the Council;</text>
             <refs>
               <ref type="external" raw="Article 5" act="Directive (EU) 2016/943"/>
               <ref type="external_act" raw="Directive (EU) 2016/943" act="Directive (EU) 2016/943"/>
@@ -6930,7 +6930,7 @@
     <article id="art_110" num="110" label="Article 110">
       <heading>Amendment to Directive (EU) 2020/1828</heading>
       <subparagraph id="art_110.sub_1" num="1" label="Article 110, first subparagraph">
-        <text>In Annex I to Directive (EU) 2020/1828 of the European Parliament and of the Council ( ), the following point is added:</text>
+        <text>In Annex I to Directive (EU) 2020/1828 of the European Parliament and of the Council, the following point is added:</text>
         <refs>
           <ref type="external" raw="Annex I" act="Directive (EU) 2020/1828"/>
           <ref type="external_act" raw="Directive (EU) 2020/1828" act="Directive (EU) 2020/1828"/>

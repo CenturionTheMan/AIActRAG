@@ -84,6 +84,8 @@ def _norm_ws(s: str) -> str:
 def _strip_mods(s: str) -> str:
     s = re.sub(rf"[{MOD_OPEN}{MOD_BLOCK}]\s?[A-Z]\d*\b\s?", "", s)
     s = s.replace(MOD_CLOSE, "")
+    # Footnote numbers are removed above; drop the empty "( )" they leave behind.
+    s = re.sub(r"\s*\(\s*\)", "", s)
     return _norm_ws(s)
 
 
@@ -100,9 +102,40 @@ def _remove_noise(soup: BeautifulSoup) -> None:
         if a["href"].startswith("#nt"):
             a.decompose()
     for sup in soup.find_all(["sup", "span"]):
+        if sup.parent is None:  # already removed with an ancestor
+            continue
         cls = " ".join(sup.get("class") or [])
-        if (sup.name == "sup" or "super" in cls) and re.fullmatch(r"\s*\(?\d+\)?\s*", sup.get_text()):
+        if not (sup.name == "sup" or "super" in cls):
+            continue
+        content = sup.get_text()
+        if not re.fullmatch(r"\s*\(?\d+\)?\s*", content):
+            continue
+        if _is_exponent(sup, content):
+            # "10<sup>25</sup>" -> "10^25". Without this the exponent was dropped
+            # as if it were a footnote number and Article 51(2) read "greater than 10".
+            sup.replace_with("^" + content.strip())
+        else:
             sup.decompose()
+
+
+def _is_exponent(sup: Tag, content: str) -> bool:
+    """Tell a power ("10<sup>25</sup>") from a footnote call-out ("…2016/943<sup>(1)</sup>").
+
+    A footnote call-out is in parentheses, sits inside a link, or is wrapped in
+    "( … )" by the surrounding text. Only powers of ten are treated as exponents,
+    so a bare footnote number after an act number ("2019/1020<sup>1</sup>") is
+    still removed."""
+    if "(" in content or ")" in content:
+        return False
+    if sup.find_parent("a") is not None:
+        return False
+    prev = sup.find_previous(string=True)
+    nxt = sup.find_next(string=True)
+    prev_s = str(prev) if prev is not None else ""
+    next_s = str(nxt) if nxt is not None else ""
+    if prev_s.rstrip().endswith("(") or next_s.lstrip().startswith(")"):
+        return False
+    return bool(re.search(r"(?<![\d/.,])10$", prev_s))  # "10" right before, no space
 
 
 def _has_block_desc(tag: Tag) -> bool:
@@ -946,6 +979,11 @@ def check_act(root: etree._Element, stats: Counter) -> list[str]:
             warnings.append(f"{a.get('label')} has no content")
     if not root.findall("annex"):
         warnings.append("no annexes found")
+    # Superscripts lost in conversion, e.g. Article 51(2) reading "greater than 10".
+    for t in root.iter("text"):
+        if t.text and "floating point operations" in t.text and re.search(r"\b10\b(?!\^)", t.text):
+            owner = t.getparent()
+            warnings.append(f"{owner.get('label')}: FLOP threshold without exponent ('10' instead of '10^NN')")
     if stats.get("orphan_blocks"):
         warnings.append(f"{stats['orphan_blocks']} text blocks outside any article")
     return warnings
