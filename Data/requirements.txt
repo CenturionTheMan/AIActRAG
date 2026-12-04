@@ -3,3 +3,4 @@ beautifulsoup4
 lxml 
 pypdf
 sentence_transformers
+pandas
