@@ -4,3 +4,5 @@ lxml
 pypdf
 sentence_transformers
 pandas
+rank_bm25
+matplotlib
