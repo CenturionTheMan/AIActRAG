@@ -2,15 +2,24 @@
 Build one chunk per article / annex / recital from the AI Act XML, embed the chunks, and save them.
 
 Outputs (in --out-dir, named after --name):
-  <name>.chunks.jsonl     one JSON object per chunk: id, type, label, text, n_tokens
-  <name>.embeddings.npy   float32 array, one row per chunk, same order as the .jsonl
+  <name>.chunks.jsonl     one JSON object per chunk: id, type, label, text, refs, cited_by, n_tokens
+                          refs     = chunks this chunk points to (articles / annexes / recitals)
+                          cited_by = chunks that point to this chunk
+  <name>.refs.jsonl       one JSON object per <ref> in the XML (internal and external), with the
+                          exact element it comes from and the element and chunk(s) it points to
+  <name>.extra.jsonl      same format, for chunks that are stored but not embedded (--no-embed,
+                          annexes by default), so they can be appended through refs
+  <name>.embeddings.npy   float32 array, one row per chunk, same order as the .chunks.jsonl
   <name>.settings.json    how the embeddings were made (model, options, counts, date)
+
+References are only stored, not embedded: the chunk text that gets embedded is unchanged.
 
 Examples:
   python embed_chunks.py
   python embed_chunks.py --model litillabs/litil-embed-0.6b --name litil
   python embed_chunks.py --batch-size 8 --preview art_5 anx_III -v
 """
+
 
 from __future__ import annotations
 from sentence_transformers import SentenceTransformer
@@ -179,6 +188,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--name", default=None, help="output file prefix (default: model name without the organisation, e.g. Qwen3-Embedding-0.6B)")
     ap.add_argument("--out-dir", type=Path, default=Path("data/embeddings"), help="where to write the outputs (default: %(default)s)")
     ap.add_argument("--units", nargs="+", default=["article", "annex", "recital"],choices=["article", "annex", "recital"],help="which XML elements become chunks (default: all three)")
+    ap.add_argument("--no-embed", nargs="*", default=["annex"], choices=["article", "annex", "recital"], help="chunk types to store in <name>.extra.jsonl without embedding (default: annex; pass --no-embed with no value to embed everything)")
     ap.add_argument("--batch-size", type=int, default=4, help="encoding batch size (default: %(default)s)")
     ap.add_argument("--device", default=None, help="cpu, cuda, mps ... (default: auto)")
     ap.add_argument("--preview", nargs="*", default=[], metavar="ID",help="print the text of these chunks before embedding, e.g. --preview art_5 anx_III")
@@ -232,9 +242,15 @@ def main(argv: list[str] | None = None) -> int:
 
     for c in chunks:
         c["n_tokens"] = len(model.tokenizer(c["text"])["input_ids"])
-    longest = sorted(chunks, key=lambda c: c["n_tokens"], reverse=True)
-    log.info("Longest chunks (tokens): %s", ", ".join(f"{c['id']}={c['n_tokens']}" for c in longest[:args.top_longest]))
-    too_long = [c for c in chunks if c["n_tokens"] > model.max_seq_length]
+    to_embed = [c for c in chunks if c["type"] not in args.no_embed]
+    extra = [c for c in chunks if c["type"] in args.no_embed]
+    log.info("%d chunks to embed, %d stored without embedding (%s)", len(to_embed), len(extra), ", ".join(args.no_embed) or "none")
+    if not to_embed:
+        log.error("Nothing to embed; check --units and --no-embed")
+        return 1
+    longest = sorted(to_embed, key=lambda c: c["n_tokens"], reverse=True)
+    log.info("Longest chunks to embed (tokens): %s", ", ".join(f"{c['id']}={c['n_tokens']}" for c in longest[:args.top_longest]))
+    too_long = [c for c in to_embed if c["n_tokens"] > model.max_seq_length]
     if too_long:
         log.error("%d chunks exceed max_seq_length (%d) and would be truncated: %s", len(too_long), model.max_seq_length, ", ".join(c["id"] for c in too_long))
         return 1
@@ -244,10 +260,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # 3. Embeddings -----------------------------------------------------------
-    log.info("Embedding %d chunks (batch size %d)...", len(chunks), args.batch_size)
+    log.info("Embedding %d chunks (batch size %d)...", len(to_embed), args.batch_size)
     start = time.perf_counter()
     embeddings = model.encode(
-            [c["text"] for c in chunks],
+            [c["text"] for c in to_embed],
             batch_size=args.batch_size,
             normalize_embeddings=True,
             show_progress_bar=True,
@@ -259,13 +275,15 @@ def main(argv: list[str] | None = None) -> int:
     # 4. Save -------------------------------------------------------------------
     args.out_dir.mkdir(parents=True, exist_ok=True)
     chunks_path = args.out_dir / f"{name}.chunks.jsonl"
+    extra_path = args.out_dir / f"{name}.extra.jsonl"
     refs_path = args.out_dir / f"{name}.refs.jsonl"
     emb_path = args.out_dir / f"{name}.embeddings.npy"
     settings_path = args.out_dir / f"{name}.settings.json"
 
-    with open(chunks_path, "w", encoding="utf-8") as f:
-        for c in chunks:
-            f.write(json.dumps(c, ensure_ascii=False) + "\n")
+    for path, items in ((chunks_path, to_embed), (extra_path, extra)):
+        with open(path, "w", encoding="utf-8") as f:
+            for c in items:
+                f.write(json.dumps(c, ensure_ascii=False) + "\n")
     with open(refs_path, "w", encoding="utf-8") as f:
         for e in edges:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")
@@ -275,7 +293,9 @@ def main(argv: list[str] | None = None) -> int:
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "source_xml": str(args.xml),
         "units": args.units,
-        "n_chunks": len(chunks),
+        "no_embed": args.no_embed,
+        "n_chunks": len(to_embed),
+        "n_extra_chunks": len(extra),
         "dimension": int(embeddings.shape[1]),
         "normalized": True,
         "document_prompt": None,
@@ -290,6 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     settings_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
 
     log.info("Saved %s", chunks_path)
+    log.info("Saved %s", extra_path)
     log.info("Saved %s", refs_path)
     log.info("Saved %s", emb_path)
     log.info("Saved %s", settings_path)
@@ -303,6 +324,17 @@ def load(out_dir: str | Path, name: str) -> tuple[list[dict], np.ndarray, dict]:
     settings = json.loads((out_dir / f"{name}.settings.json").read_text(encoding="utf-8"))
     assert len(chunks) == embeddings.shape[0], "chunks and embeddings are out of sync"
     return chunks, embeddings, settings
+
+
+def load_all_chunks(out_dir: str | Path, name: str) -> dict[str, dict]:
+    """Every saved chunk, embedded or not, by id: for appending chunks found through refs."""
+    out_dir = Path(out_dir)
+    chunks = {}
+    for path in (out_dir / f"{name}.chunks.jsonl", out_dir / f"{name}.extra.jsonl"):
+        if path.exists():
+            with open(path, encoding="utf-8") as f:
+                chunks.update((c["id"], c) for c in map(json.loads, f))
+    return chunks
 
 
 def load_refs(out_dir: str | Path, name: str) -> list[dict]:
