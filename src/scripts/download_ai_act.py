@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 """
-Turn AI Act HTML (EUR-Lex / Cellar) and Commission guidance PDFs into
-structured XML for chunking.
+Download the latest consolidated AI Act (English) and write three files into one directory
+(default data/xml): two XML files and an info file.
 
-Act XML (one file):
+1. The law (consolidated text), data/xml/ai_act.en.xml:
 
   <act celex=".." version_date=".." source_url="..">
     <title>..</title>
     <amendments><amendment code="M1">Regulation (EU) 2026/..</amendment></amendments>
-    <recitals source_celex="32024R1689" note="..">        (optional)
-      <recital id="rct_1" num="1" label="Recital 1"><text/><refs/></recital>
-    </recitals>
     <chapter id="cpt_III" num="III" label="Chapter III">
       <heading>HIGH-RISK AI SYSTEMS</heading>
       <section id="cpt_III.sct_2" num="2" label="Chapter III, Section 2">
@@ -37,22 +34,48 @@ Every element with text has its own <text> (only its own words, not its
 children's) and, if it cites anything, a <refs> list. Internal refs carry
 a `target` id that exists in the same file when resolved="true".
 
-Usage as a script (re-parse saved files):
-  python aiact_xml.py act  saved.html  out.xml --celex 02024R1689-20260727
-  python aiact_xml.py act  saved.html  out.xml --recitals-html original.html
-  python aiact_xml.py guidance file.pdf out.xml --act-xml out.xml
+2. Recitals (consolidated texts have none), data/xml/ai_act_recitals.en.xml:
+   those of the original AI Act and of every amending act the consolidated
+   text lists. Refs only where a recital explicitly cites a provision; their
+   `target` is an id in the law file.
+
+  <recitals refs_resolved_against="02024R1689-20260727">
+    <source celex="32026R1744" date="2026-07-08" document="Regulation (EU) 2026/1744" title="..">
+      <recital id="32026R1744.rct_9" num="9" celex=".." date=".." document="..">
+        <text>..</text>
+        <refs><ref type="article" target="art_4a" resolved="true" raw="Article 4a"/></refs>
+      </recital>
+    </source>
+  </recitals>
+
+Usage:
+  pip install requests beautifulsoup4 lxml
+  python download_ai_act.py
+  python download_ai_act.py --celex 02024R1689-20260727 --out-dir data/xml
+
+3. Info, data/xml/ai_act.info.md: creation date, the source documents
+   (name, CELEX, version date, URL) and each XML file's structure drawn
+   as a tree (element counts and attribute names).
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urljoin
 
+import requests
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 from lxml import etree
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
+log = logging.getLogger("download_ai_act")
 # ==========================================================================
 # 1. HTML -> flat list of text blocks
 # ==========================================================================
@@ -226,9 +249,11 @@ ACT = (
 OTHER_ACT = (
     r"Treaty\s+on\s+(?:European\s+Union|the\s+Functioning\s+of\s+the\s+European\s+Union)|TFEU|TEU"
     r"|Charter(?:\s+of\s+Fundamental\s+Rights(?:\s+of\s+the\s+European\s+Union)?)?"
+    r"|Protocol\s+No\s+\d+"
     r"|GDPR|LED|EUDPR|DSA|DMA|NIS2"
 )
 RE_ACT = re.compile(ACT)
+SELF_ACT = "2024/1689"
 RE_EXTERNAL_TAIL = re.compile(
     rf"^\s*,?\s*(?:of|to|in)?\s*(?:the\s+)?(?P<act>{ACT}|{OTHER_ACT}|that\s+(?:Regulation|Directive|Decision))"
 )
@@ -253,7 +278,6 @@ RE_REL_PARAGRAPH = re.compile(
     rf"(?:\s*,\s*{SUBPAR})?(?:\s*,\s*points?\s+(?P<slist>{LIST}))?"
 )
 RE_REL_POINT = re.compile(rf"\b[Pp]oints?\s+(?P<plist>{LIST})")
-RE_RECITAL_REF = re.compile(r"\b[Rr]ecitals?\s+\(?(?P<n>\d+)\)?")
 
 ROMANS = {"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv"}
 
@@ -365,8 +389,9 @@ def find_refs(text: str, ctx: dict | None = None) -> list[Ref]:
         act = t.group("act")
         if act.startswith("that ") :
             prev = list(RE_ACT.finditer(text[:end]))
-            return prev[-1].group(0) if prev else last_act or act
-        return act
+            act = prev[-1].group(0) if prev else last_act or act
+        # amending acts cite the AI Act itself as "Regulation (EU) 2024/1689"
+        return None if SELF_ACT in act else act
 
     def extra_groups(m) -> list[list[str]]:
         """prefix 'point(s) .. of' and suffix ', point (x)' -> list of group lists"""
@@ -492,12 +517,6 @@ def find_refs(text: str, ctx: dict | None = None) -> list[Ref]:
                     cands.append(".".join([ctx["article"]] + [f"pnt_{x}" for x in parts]))
                 refs.append(Ref("article" if base.startswith("art") else "annex", m.group(0).strip(), candidates=cands))
 
-    # --- Recitals ---------------------------------------------------------
-    for m in RE_RECITAL_REF.finditer(text):
-        if free(m):
-            take(m)
-            refs.append(Ref("recital", m.group(0), candidates=[f"rct_{m.group('n')}"]))
-
     # --- Other acts mentioned without an article -------------------------
     for m in RE_ACT.finditer(text):
         if free(m):
@@ -568,11 +587,8 @@ RE_SECTION = re.compile(r"^SECTION\s+(\d+[a-z]?)$", re.I)
 RE_ARTICLE = re.compile(r"^Article\s+(\d+[a-z]{0,2})$")
 RE_ANNEX = re.compile(r"^ANNEX\s+([IVXLC]+[a-z]?)$", re.I)
 RE_ANNEX_PART = re.compile(r"^(?:Section|Part)\s+([A-Z0-9]{1,3})\b[\s.:—–-]*(.*)$", re.I)
-RE_WHEREAS = re.compile(r"^Whereas\s*:?$", re.I)
-RE_ADOPTED = re.compile(r"^HAVE\s+ADOPTED\s+THIS\s+REGULATION", re.I)
 RE_CLOSING = re.compile(r"^This Regulation shall be binding in its entirety")
 RE_DONE_AT = re.compile(r"^Done at\b")
-RE_RECITAL = re.compile(r"^\((\d+)\)\s+(.*)$")
 
 RE_M_PARA = re.compile(r"^(\d+[a-z]{0,2})\.\s+(.*)$")
 RE_M_DOTTED = re.compile(r"^(\d+(?:\.\d+)+)\.?\s+(.*)$")
@@ -733,7 +749,7 @@ class ActParser:
     # -- element helpers ---------------------------------------------------
     def new_element(self, parent, tag, suffix, num, label) -> etree._Element:
         pid = parent.get("id")
-        eid = f"{pid}.{suffix}" if pid and parent.tag not in ("chapter", "section", "act", "recitals") else suffix
+        eid = f"{pid}.{suffix}" if pid and parent.tag not in ("chapter", "section", "act") else suffix
         base, k = eid, 2
         while eid in self.ids:
             eid = f"{base}_{k}"
@@ -831,9 +847,6 @@ class ActParser:
                 expect_heading = None
 
             if mode == "preamble":
-                if RE_WHEREAS.match(t):
-                    mode = "recitals"
-                    continue
                 if t.startswith(("REGULATION (EU)", "Regulation (EU)")) and not title_parts:
                     title_parts.append(t)
                     continue
@@ -841,16 +854,6 @@ class ActParser:
                         t.startswith(("of ", "laying down")) or "laying down" in t[:60]):
                     title_parts.append(t)
                     continue
-            if mode == "recitals":
-                if RE_ADOPTED.match(t):
-                    mode = "preamble"
-                    continue
-                if m := RE_RECITAL.match(t):
-                    self.add_recital(m.group(1), m.group(2))
-                elif (rec := self.root.find("recitals")) is not None and len(rec):
-                    self.add_text(rec[-1], t)  # continuation paragraph of a recital
-                continue
-
             if m := RE_CHAPTER.match(t):
                 if mode == "annexes":
                     builder.add(b, toks_after(i), next_marked(i))
@@ -926,15 +929,6 @@ class ActParser:
             self.root.remove(amendments)
         return self.root
 
-    def add_recital(self, num: str, text: str) -> None:
-        rec = self.root.find("recitals")
-        if rec is None:
-            rec = etree.SubElement(self.root, "recitals")
-        saved, self.current_mod = self.current_mod, None
-        el = self.new_element(rec, "recital", f"rct_{num}", num, f"Recital {num}")
-        self.current_mod = saved
-        self.add_text(el, text)
-
     def finish(self) -> None:
         all_refs = [r for _, refs in self.pending for r in refs]
         resolve_refs(all_refs, self.ids)
@@ -950,17 +944,6 @@ class ActParser:
             self.stats[f"refs_{r.type}"] += 1
             if r.resolved:
                 self.stats[f"refs_resolved_{r.resolved}"] += 1
-
-
-def _move_recitals_first(root: etree._Element) -> None:
-    rec = root.find("recitals")
-    if rec is not None:
-        root.remove(rec)
-        anchor = root.find("chapter")
-        if anchor is None:
-            root.append(rec)
-        else:
-            anchor.addprevious(rec)
 
 
 def check_act(root: etree._Element, stats: Counter) -> list[str]:
@@ -989,34 +972,15 @@ def check_act(root: etree._Element, stats: Counter) -> list[str]:
     return warnings
 
 
-def parse_act_html(html: str, meta: dict, recitals_html: str | None = None,
-                   recitals_meta: dict | None = None) -> tuple[etree._Element, dict]:
+def parse_act_html(html: str, meta: dict) -> tuple[etree._Element, dict]:
     parser = ActParser(meta)
     parser.parse(html_to_blocks(html))
-    if recitals_html and parser.root.find("recitals") is None:
-        rp = ActParser({})
-        rp.parse(html_to_blocks(recitals_html))
-        src = rp.root.find("recitals")
-        if src is not None:
-            for k, v in (recitals_meta or {}).items():
-                src.set(k, str(v))
-            parser.root.append(src)
-            for r in src.iter("recital"):
-                parser.ids.add(r.get("id"))
-            # re-run reference detection for recitals against the consolidated ids
-            for el in src.iter("recital"):
-                for t in el.findall("text"):
-                    refs = find_refs(t.text or "", {})
-                    if refs:
-                        parser.pending.append((el, refs))
-            _move_recitals_first(parser.root)
     parser.finish()
     warnings = check_act(parser.root, parser.stats)
     report = {
         "chapters": len(parser.root.findall("chapter")),
         "articles": len(parser.root.findall(".//article")),
         "annexes": len(parser.root.findall("annex")),
-        "recitals": len(parser.root.findall(".//recital")),
         **{k: v for k, v in parser.stats.items() if k.startswith("refs") or k in ("paragraph", "point", "subparagraph")},
         "warnings": warnings,
     }
@@ -1024,135 +988,224 @@ def parse_act_html(html: str, meta: dict, recitals_html: str | None = None,
 
 
 # ==========================================================================
-# 4. Guidance PDFs
+# 4. Download (Cellar, EUR-Lex fallback) and main
 # ==========================================================================
 
-RE_G_HEADING = re.compile(r"^(\d+\.(?:\d+\.?)*)\s+(\S.{1,160})$")
-RE_G_PARA = re.compile(r"^\((\d{1,3})\)\s+(.*)$")
-RE_G_BULLET = re.compile(r"^(?:[•▪◦●\-–—]|\([a-z]\)|[a-z]\))\s+")
-RE_TOC = re.compile(r"\.{4,}\s*\d+$")
+AI_ACT_CELEX = "32024R1689"
+CELEX_PREFIX = "02024R1689"  # consolidated versions are 02024R1689-YYYYMMDD
+CELLAR_CELEX_URL = "https://publications.europa.eu/resource/celex/{celex}"
+CELLAR_SPARQL_URL = "https://publications.europa.eu/webapi/rdf/sparql"
+EURLEX_HTML_URL = "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:{celex}"
+EURLEX_PAGE_URL = "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:{celex}"
+ATTRIBUTION = (
+    "Source: EUR-Lex / Publications Office of the European Union, (c) European Union. "
+    "Converted to structured XML for search. Only the Official Journal of the European Union is authentic."
+)
+CONSOLIDATED_QUERY = f"""
+PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>
+SELECT DISTINCT ?celex WHERE {{
+  ?base cdm:resource_legal_id_celex "{AI_ACT_CELEX}"^^<http://www.w3.org/2001/XMLSchema#string> .
+  ?work cdm:act_consolidated_consolidates_resource_legal ?base ;
+        cdm:resource_legal_id_celex ?celex .
+}}
+"""
 
 
-def pdf_pages(data: bytes) -> list[str]:
-    from io import BytesIO
-    from pypdf import PdfReader
-    return [p.extract_text() or "" for p in PdfReader(BytesIO(data)).pages]
+def make_session() -> requests.Session:
+    session = requests.Session()
+    # POST (SPARQL) is not retried
+    retry = Retry(total=4, backoff_factor=1.5, status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET",))
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+    session.headers["User-Agent"] = "ActRAG-downloader/3.0 (+personal research project)"
+    return session
 
 
-def parse_guidance_pages(pages: list[str], meta: dict, act_ids: set[str] | None = None) -> tuple[etree._Element, dict]:
-    page_lines = [[_norm_ws(l) for l in p.splitlines()] for p in pages]
-    page_lines = [[l for l in ls if l] for ls in page_lines]
+def latest_consolidated_celex(session: requests.Session) -> str:
+    log.info("Looking up the latest consolidated version (max ~45 s)...")
+    resp = session.post(CELLAR_SPARQL_URL, data={"query": CONSOLIDATED_QUERY},
+                        headers={"Accept": "application/sparql-results+json"}, timeout=(10, 45))
+    resp.raise_for_status()
+    found = {r["celex"]["value"] for r in resp.json()["results"]["bindings"]}
+    versions = sorted(c for c in found if re.fullmatch(rf"{CELEX_PREFIX}-\d{{8}}", c))
+    if not versions:
+        raise RuntimeError("No consolidated versions found; pass --celex 02024R1689-YYYYMMDD "
+                           "(see 'Current consolidated version' on https://eur-lex.europa.eu/eli/reg/2024/1689/oj/eng)")
+    log.info("Latest consolidated version: %s", versions[-1])
+    return versions[-1]
 
-    # Running headers / footers: lines that repeat on many pages.
-    shape = lambda l: re.sub(r"\d+", "#", l)
-    edges = lambda ls: ls[:2] + ls[-2:]  # headers/footers live at the top or bottom of a page
-    freq = Counter(s for ls in page_lines for s in {shape(l) for l in edges(ls)})
-    limit = max(3, int(len(pages) * 0.4))
-    noise = {s for s, c in freq.items() if c >= limit and len(s) < 120}
 
-    root = etree.Element("guidance", **{k: str(v) for k, v in meta.items() if v is not None})
-    stack: list[tuple[int, etree._Element]] = [(0, root)]
-    cur: dict | None = None
-    paras: list[dict] = []
-    lengths = sorted(len(l) for ls in page_lines for l in ls) or [80]
-    typical = lengths[int(len(lengths) * 0.75)]
+def is_waf_challenge(resp: requests.Response) -> bool:
+    """EUR-Lex sits behind AWS WAF, which answers scripts with a JS challenge."""
+    if resp.headers.get("x-amzn-waf-action"):
+        return True
+    if resp.status_code in (202, 405) and len(resp.content) < 10_000:
+        return True
+    head = resp.text[:5000] if "text" in resp.headers.get("Content-Type", "") else ""
+    return "awswaf" in head or "challenge.js" in head
 
-    def start_para(page, num=None, text=""):
-        nonlocal cur
-        # create the element now so document order is kept; text is filled in later
-        el = etree.SubElement(stack[-1][1], "para", page=str(page))
-        cur = {"page": page, "num": num, "lines": [text] if text else [], "el": el}
-        paras.append(cur)
 
-    for pno, lines in enumerate(page_lines, 1):
-        for li, line in enumerate(lines):
-            at_edge = li < 2 or li >= len(lines) - 2
-            if (at_edge and shape(line) in noise) or re.fullmatch(r"\d{1,3}", line) or RE_TOC.search(line):
-                continue
-            if (m := RE_G_HEADING.match(line)) and not line.endswith((".", ";", ",")) and m.group(2)[0].isupper():
-                depth = m.group(1).rstrip(".").count(".") + 1
-                while stack and stack[-1][0] >= depth:
-                    stack.pop()
-                num = m.group(1).rstrip(".")
-                sec = etree.SubElement(stack[-1][1], "section", id=f"sec_{num}", num=num, page=str(pno))
-                h = etree.SubElement(sec, "heading")
-                h.text = _xml_safe(m.group(2))
-                stack.append((depth, sec))
-                cur = None
-                continue
-            if m := RE_G_PARA.match(line):
-                start_para(pno, m.group(1), m.group(2))
-                continue
-            if cur is None or RE_G_BULLET.match(line):
-                start_para(pno, None, line)
-                continue
-            prev = cur["lines"][-1] if cur["lines"] else ""
-            if prev and prev.endswith((".", ":")) and len(prev) < 0.8 * typical and line[:1].isupper() \
-                    and not any(p["num"] for p in paras):
-                start_para(pno, None, line)  # no numbered paragraphs: split on short last lines
-                continue
-            cur["lines"].append(line)
+def fetch_html(session: requests.Session, celex: str) -> str:
+    headers = {"Accept": "application/xhtml+xml, text/html;q=0.9", "Accept-Language": "eng"}
+    try:
+        resp = session.get(CELLAR_CELEX_URL.format(celex=celex), headers=headers, timeout=(10, 60))
+        if resp.status_code == 300:
+            # Several content streams: the body lists them as links, prefer (x)html.
+            links = [urljoin(resp.url, a["href"]) for a in BeautifulSoup(resp.text, "html.parser").find_all("a", href=True)]
+            pick = next((l for pat in (r"\.x?html?$", r"DOC_\d+$", r"xhtml|html") for l in links
+                         if re.search(pat, l, re.I)), links[0] if links else None)
+            if pick:
+                resp = session.get(pick, headers=headers, timeout=(10, 60))
+        if resp.ok and "html" in resp.headers.get("Content-Type", "").lower():
+            return resp.text
+        log.warning("Cellar returned HTTP %s (%s)", resp.status_code, resp.headers.get("Content-Type"))
+    except requests.RequestException as exc:
+        log.warning("Cellar request failed: %s", exc)
 
-    stats: Counter = Counter()
-    for i, p in enumerate(paras, 1):
-        text = ""
-        for l in p["lines"]:
-            text = text[:-1] + l if text.endswith("-") and text[-2:-1].isalpha() and l[:1].islower() else \
-                (f"{text} {l}" if text else l)
-        el = p["el"]
-        el.set("id", f"p_{p['num']}" if p["num"] else f"b_{i}")  # b_ = unnumbered block
-        if p["num"]:
-            el.set("num", p["num"])
-        t = etree.SubElement(el, "text")
-        t.text = _xml_safe(text)
-        refs = find_refs(text, {})
-        if act_ids is not None:
-            resolve_refs(refs, act_ids)
-        refs_to_xml(el, refs, with_resolution=act_ids is not None)
-        stats["paras"] += 1
-        stats["refs"] += len(refs)
-    stats["sections"] = len(root.findall(".//section"))
-    return root, dict(stats)
+    url = EURLEX_HTML_URL.format(celex=celex)  # fallback, often blocked for scripts
+    resp = session.get(url, timeout=(10, 60))
+    if is_waf_challenge(resp):
+        raise RuntimeError(f"EUR-Lex served a bot challenge and Cellar failed for {celex} ({url})")
+    resp.raise_for_status()
+    return resp.text
 
 
 # ==========================================================================
-# 5. Output
+# 5. Recitals (original act + amending acts) -> separate XML
 # ==========================================================================
 
-def write_xml(root: etree._Element, path) -> None:
-    etree.ElementTree(root).write(str(path), encoding="utf-8", xml_declaration=True, pretty_print=True)
+RE_ACT_TITLE = re.compile(r"(?:REGULATION|DIRECTIVE|DECISION) \(EU\) .*?(?= \(Text with EEA relevance\)| THE EUROPEAN PARLIAMENT AND THE COUNCIL)")
+RE_ACT_ID = re.compile(r"(REGULATION|DIRECTIVE|DECISION)\s*\(EU\)\s*(\d{4})/(\d+).*?\bof\s+(\d{1,2}\s+[A-Z][a-z]+\s+\d{4})", re.I | re.S)
+CELEX_TYPE = {"regulation": "R", "directive": "L", "decision": "D"}
 
 
-def act_ids_from_xml(path) -> set[str]:
-    return {e.get("id") for e in etree.parse(str(path)).iter() if e.get("id")}
+def act_id(text: str) -> tuple[str, str] | None:
+    """'REGULATION (EU) 2026/1744 ... of 8 July 2026' -> ('32026R1744', '2026-07-08')"""
+    m = RE_ACT_ID.search(text)
+    if not m:
+        return None
+    celex = f"3{m.group(2)}{CELEX_TYPE[m.group(1).lower()]}{int(m.group(3)):04d}"
+    return celex, datetime.strptime(m.group(4), "%d %B %Y").date().isoformat()
 
 
-def main() -> None:
+def parse_recitals(html: str, law_ids: set[str]) -> etree._Element:
+    """<source celex date title> with one <recital> per '(N) ...' between 'Whereas:' and 'HAVE ADOPTED'."""
+    blocks = [b.text for b in html_to_blocks(html)]
+    start = next(i for i, t in enumerate(blocks) if re.fullmatch(r"Whereas\s*:?", t, re.I))
+    end = next(i for i, t in enumerate(blocks) if re.match(r"HAVE\s+ADOPTED\s+TH", t, re.I))
+    title = RE_ACT_TITLE.search(" ".join(blocks[:start])).group(0)
+    celex, date = act_id(title)
+    document = re.match(r"\w+ \(EU\) \d{4}/\d+", title).group(0).capitalize().replace("(eu)", "(EU)")
+
+    recitals: list[list[str]] = []
+    for t in blocks[start + 1:end]:
+        if m := re.match(r"\((\d+)\)\s+(.*)", t, re.S):
+            recitals.append([m.group(1), m.group(2)])
+        elif recitals:
+            recitals[-1][1] += "\n" + t  # continuation paragraph
+
+    src = etree.Element("source", celex=celex, date=date, document=document, title=_xml_safe(title),
+                        source_url=EURLEX_PAGE_URL.format(celex=celex))
+    for num, text in recitals:
+        el = etree.SubElement(src, "recital", id=f"{celex}.rct_{num}", num=num,
+                              label=f"Recital {num} of {document}", celex=celex, date=date, document=document)
+        etree.SubElement(el, "text").text = _xml_safe(text)
+        # only explicit citations; mentions of the AI Act itself are not refs
+        refs = [r for r in find_refs(text, {}) if not (r.act and SELF_ACT in r.act)]
+        resolve_refs(refs, law_ids)
+        refs_to_xml(el, refs)
+    return src
+
+
+def xml_tree(el: etree._Element) -> str:
+    """Element tree merged by tag path, drawn as text: 'tag (count) [attributes]'."""
+    def merge(e, node):
+        d = node.setdefault(e.tag, {"count": 0, "attrs": set(), "children": {}})
+        d["count"] += 1
+        d["attrs"].update(e.attrib)
+        for c in e:
+            if isinstance(c.tag, str):  # skip comments
+                merge(c, d["children"])
+
+    def draw(node, prefix=""):
+        items = list(node.items())
+        for i, (tag, d) in enumerate(items):
+            last = i == len(items) - 1
+            attrs = f"  [{', '.join(sorted(d['attrs']))}]" if d["attrs"] else ""
+            lines.append(f"{prefix}{'└── ' if last else '├── '}{tag} ({d['count']}){attrs}")
+            draw(d["children"], prefix + ("    " if last else "│   "))
+
+    tree: dict = {}
+    merge(el, tree)
+    lines: list[str] = []
+    draw(tree)
+    return "\n".join(lines)
+
+
+def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("act")
-    a.add_argument("html")
-    a.add_argument("out")
-    a.add_argument("--celex")
-    a.add_argument("--recitals-html", help="original OJ HTML to take recitals from")
-    g = sub.add_parser("guidance")
-    g.add_argument("pdf")
-    g.add_argument("out")
-    g.add_argument("--act-xml", help="resolve article refs against this act XML")
+    ap.add_argument("--celex", help="force a consolidated version, e.g. 02024R1689-20260727 (default: latest)")
+    ap.add_argument("--out-dir", type=Path, default=Path("data/xml"),
+                    help="directory for the law, recitals and info files (default: %(default)s)")
     args = ap.parse_args()
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    law_path = args.out_dir / "ai_act.en.xml"
+    recitals_path = args.out_dir / "ai_act_recitals.en.xml"
+    info_path = args.out_dir / "ai_act.info.md"
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    if args.cmd == "act":
-        html = open(args.html, encoding="utf-8").read()
-        rec = open(args.recitals_html, encoding="utf-8").read() if args.recitals_html else None
-        root, report = parse_act_html(html, {"celex": args.celex}, rec, {"source_celex": "32024R1689"} if rec else None)
-        write_xml(root, args.out)
-    else:
-        ids = act_ids_from_xml(args.act_xml) if args.act_xml else None
-        root, report = parse_guidance_pages(pdf_pages(open(args.pdf, "rb").read()), {}, ids)
-        write_xml(root, args.out)
-    import json
-    print(json.dumps(report, indent=2))
+    session = make_session()
+    celex = args.celex or latest_consolidated_celex(session)
+    log.info("Downloading consolidated AI Act (CELEX %s)", celex)
+    html = fetch_html(session, celex)
+
+    date = re.search(r"-(\d{4})(\d{2})(\d{2})$", celex)
+    meta = {"celex": celex, "version_date": "-".join(date.groups()) if date else None, "lang": "en",
+            "source_url": EURLEX_PAGE_URL.format(celex=celex), "attribution": ATTRIBUTION}
+    root, report = parse_act_html(html, meta)
+    etree.ElementTree(root).write(str(law_path), encoding="utf-8", xml_declaration=True, pretty_print=True)
+
+    log.info("Wrote %s: %d chapters, %d articles, %d annexes",
+             law_path, report["chapters"], report["articles"], report["annexes"])
+    for w in report["warnings"]:
+        log.warning("Check: %s", w)
+
+    # Recitals: the original act plus every amending act listed in the consolidated text.
+    law_ids = {e.get("id") for e in root.iter() if e.get("id")}
+    sources = [AI_ACT_CELEX] + [c for a in root.iter("amendment") if (c := (act_id(a.text or "") or (None,))[0])]
+    rec_root = etree.Element("recitals", lang="en", refs_resolved_against=celex, attribution=ATTRIBUTION)
+    for src_celex in sources:
+        log.info("Downloading recitals of CELEX %s", src_celex)
+        src = parse_recitals(fetch_html(session, src_celex), law_ids)
+        rec_root.append(src)
+        log.info("%s: %d recitals", src.get("document"), len(src))
+    etree.ElementTree(rec_root).write(str(recitals_path), encoding="utf-8", xml_declaration=True, pretty_print=True)
+    log.info("Wrote %s", recitals_path)
+
+    docs = [("Regulation (EU) 2024/1689 (AI Act), consolidated text", celex, meta["version_date"],
+             meta["source_url"], "law")]
+    docs += [(x.get("document"), x.get("celex"), x.get("date"), x.get("source_url"), "recitals") for x in rec_root]
+    md = [
+        "# AI Act data",
+        "",
+        f"Created: {datetime.now(timezone.utc).isoformat(timespec='seconds')}",
+        "",
+        ATTRIBUTION,
+        "",
+        "## Source documents",
+        "",
+        "| Document | CELEX | Version date | Used for |",
+        "|---|---|---|---|",
+        *(f"| [{n}]({u}) | {c} | {d} | {used} |" for n, c, d, u, used in docs),
+    ]
+    for path, el, desc in ((law_path, root, "Consolidated law text."),
+                           (recitals_path, rec_root, "Recitals of the original and amending acts.")):
+        md += ["", f"## {path.name}", "", desc, "", "```", xml_tree(el), "```"]
+    if report["warnings"]:
+        md += ["", "## Warnings", "", *(f"- {w}" for w in report["warnings"])]
+    info_path.write_text("\n".join(md) + "\n", encoding="utf-8")
+    log.info("Wrote %s", info_path)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
