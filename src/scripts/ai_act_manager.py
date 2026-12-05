@@ -19,6 +19,7 @@ from lxml import etree
 from sentence_transformers import SentenceTransformer
 
 import sqlite3
+import sqlite_vec
 
 log = logging.getLogger("ai_act_manager")
 
@@ -173,6 +174,8 @@ def create_db(db_path: Path, sections, chunks, settings: dict):
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     connection = sqlite3.connect(db_path)
+    connection.enable_load_extension(True)
+    sqlite_vec.load(connection)
     cursor = connection.cursor()
 
     cursor.execute(f"""
@@ -204,6 +207,8 @@ def create_db(db_path: Path, sections, chunks, settings: dict):
         [[c["section_id"], c["type"], c["unit_id"], c["text_embed"], c["tokens_amt"], c["embedding"].tobytes()] for c in chunks],
     )
 
+    create_search_tables(connection, settings["dimension"])
+
     # values as JSON, so numbers and booleans keep their type when read back
     cursor.execute(f"CREATE TABLE {TABLE_SETTINGS} (key TEXT PRIMARY KEY, value TEXT);")
     cursor.executemany(f"INSERT INTO {TABLE_SETTINGS} (key, value) VALUES (?, ?);", [(k, json.dumps(v)) for k, v in settings.items()])
@@ -211,6 +216,14 @@ def create_db(db_path: Path, sections, chunks, settings: dict):
     connection.commit()
     connection.close()
     log.info("[Database created: %d sections, %d chunks]", len(sections), len(chunks))
+
+
+def create_search_tables(connection: sqlite3.Connection, dimension: int):
+    """Vector index (sqlite-vec, cosine) and full-text index (FTS5, for BM25) over the chunks table, keyed by chunks.id."""
+    connection.execute(f"CREATE VIRTUAL TABLE {TABLE_CHUNKS}_vec USING vec0(embedding float[{dimension}] distance_metric=cosine);")
+    connection.execute(f"INSERT INTO {TABLE_CHUNKS}_vec (rowid, embedding) SELECT id, embedding FROM {TABLE_CHUNKS};")
+    connection.execute(f"CREATE VIRTUAL TABLE {TABLE_CHUNKS}_fts USING fts5(text_embed, content='{TABLE_CHUNKS}', content_rowid='id');")
+    connection.execute(f"INSERT INTO {TABLE_CHUNKS}_fts ({TABLE_CHUNKS}_fts) VALUES ('rebuild');")
 
 
 # --------------------------------- CLI ---------------------------------

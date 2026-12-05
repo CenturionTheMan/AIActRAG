@@ -6,3 +6,4 @@ pandas
 rank_bm25
 matplotlib
 types-lxml
+sqlite-vec
