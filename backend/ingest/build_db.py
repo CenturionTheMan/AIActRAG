@@ -32,16 +32,6 @@ PART_TAGS = ("paragraph", "point", "subparagraph", "indent", "part")
 # --------------------------------- CHUNKING ---------------------------------
 
 def render_text(element: etree._Element, init_depth:int = 0) -> str:
-    """Text of an element and all its sub-elements, formatted like the printed act:
-
-    Article 5 - Prohibited AI practices      (chapter/section/article/annex/part: label - heading)
-    1. The following ... prohibited:         (paragraph, numeric point: "N.")
-      (a) the placing on the market ...      (lettered/roman point: "(x)", indented per level)
-        (i) detrimental ...
-      Second subparagraph text               (subparagraph: no marker)
-      - terrorism,                           (indent: "-")
-    (12) Recital text                        (recital: "(N)")
-    """
     lines: list[str] = []
     
     def walk(el: etree._Element, depth: int) -> None:
@@ -231,7 +221,7 @@ def create_search_tables(connection: sqlite3.Connection, dimension: int):
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-v", "--verbose", action="store_true", help="debug logging")
-    ap.add_argument("--model", default="Qwen/Qwen3-Embedding-0.6B", help="sentence-transformers model name or path (default: %(default)s)")
+    ap.add_argument("--model", default="BAAI/bge-small-en-v1.5", help="sentence-transformers model name or path (default: %(default)s)")
     ap.add_argument("--act-dir", type=Path, default=Path("data/xml"), help="directory containing the ia act xml files")
     ap.add_argument("--act-law-name", default="ai_act.en.xml", help="Name of the ai act xml file (law part)")
     ap.add_argument("--act-recitals-name", default="ai_act_recitals.en.xml", help="Name of the ai act xml file (recitals part)")
