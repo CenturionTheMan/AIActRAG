@@ -7,8 +7,9 @@ import requests
 from dotenv import load_dotenv
 
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-# Tried in order; lite models answer in ~1 s, full Flash takes 15 s+ and is often overloaded on the free tier
-MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest")
+# Free-tier models only (Pro returns 429 on the free tier); 3.7/3.8 Flash also work but take 1-3 min per answer
+SMALL_MODEL = "gemini-3.1-flash-lite"
+MEDIUM_MODEL = "gemini-3.5-flash"
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 SYSTEM_PROMPT = (
@@ -16,6 +17,13 @@ SYSTEM_PROMPT = (
     "Answer the user's question using only the provided sections of the Act. "
     "Cite the sections you rely on by their path (e.g. Article 6(1)). "
     "If the sections do not contain the answer, say so instead of guessing."
+)
+
+REWRITE_PROMPT = (
+    "Rewrite the user's latest question about the EU AI Act as a standalone question "
+    "that can be understood without the conversation: replace pronouns and references "
+    "like 'those rules' or 'it' with what they refer to. If it is already standalone, "
+    "return it unchanged. Reply with the question only."
 )
 
 
@@ -31,22 +39,29 @@ def _format_docs(docs: List[dict]) -> str:
 
 
 def generate(docs: List[dict], prompt: str, history: List[dict] | None = None,
-             models: tuple = MODELS) -> str:
-    """docs: Retriever results; history: [{"role": "user"|"assistant", "content": str}, ...]."""
-    contents = [
-        {
-            "role": "model" if m["role"] == "assistant" else "user", 
-            "parts": [{"text": m["content"]}]
-        }
-        for m in history or []
-    ]
-    contents.append(
-        {
-            "role": "user", 
-            "parts": [{"text": f"Sections of the AI Act:\n\n{_format_docs(docs)}\n\nQuestion: {prompt}"}]
-        })
+             models: tuple = (MEDIUM_MODEL, SMALL_MODEL)) -> str:
+    """docs: Retriever results; history: [{"role": "user"|"model", "message": str}, ...]."""
+    question = f"Sections of the AI Act:\n\n{_format_docs(docs)}\n\nQuestion: {prompt}"
+    return _call_gemini(SYSTEM_PROMPT, [*(history or []), {"role": "user", "message": question}], models)
 
-    body = {"system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]}, "contents": contents}
+
+def rewrite_query(prompt: str, history: List[dict] | None = None, models: tuple = (SMALL_MODEL,)) -> str:
+    """Turn a follow-up question into a standalone one for retrieval; returns prompt unchanged if there is no history or the call fails."""
+    if not history:
+        return prompt
+    # last 3 exchanges, long answers cut: enough to resolve references, keeps the call fast
+    transcript = "\n".join(f"{m['role']}: {m['message'][:500]}" for m in history[-6:])
+    messages = [{"role": "user", "message": f"Conversation:\n{transcript}\n\nLatest question: {prompt}"}]
+    try:
+        return _call_gemini(REWRITE_PROMPT, messages, models).strip() or prompt
+    except (RuntimeError, requests.RequestException, KeyError):
+        return prompt 
+
+
+def _call_gemini(system: str, messages: List[dict], models: tuple) -> str:
+    """messages: [{"role": "user"|"model", "message": str}, ...]."""
+    contents = [{"role": m["role"], "parts": [{"text": m["message"]}]} for m in messages]
+    body = {"system_instruction": {"parts": [{"text": system}]}, "contents": contents}
     for model in models:
         try:
             r = requests.post(API_URL.format(model=model), headers={"x-goog-api-key": _api_key()}, json=body, timeout=30)
@@ -68,7 +83,8 @@ if __name__ == "__main__":
                           query_prompt="Represent this sentence for searching relevant passages: ")
     history = []
     for question in ["Which AI practices are prohibited?", "What are the penalties for breaking those rules?"]:
-        docs = retriever.find_documents_dense(question)
+        query = rewrite_query(question, history)
+        docs = retriever.find_documents_dense(query)
         answer = generate(docs, question, history)
-        print(f"Q: {question}\nSections: {[d['path'] for d in docs]}\nA: {answer}\n")
-        history += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+        print(f"Q: {question}\nSearch query: {query}\nSections: {[d['path'] for d in docs]}\nA: {answer}\n")
+        history += [{"role": "user", "message": question}, {"role": "model", "message": answer}]

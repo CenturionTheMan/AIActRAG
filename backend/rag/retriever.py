@@ -9,7 +9,8 @@ from sentence_transformers import SentenceTransformer
 
 class Retriever:
     def __init__(self, db_path: Path, query_prompt: str):
-        self.con = sqlite3.connect(db_path)
+        # API runs queries on worker threads; safe since SQLite is serialized (threadsafety 3) and we only read
+        self.con = sqlite3.connect(db_path, check_same_thread=False)
         self.query_prompt = query_prompt
         self.con.enable_load_extension(True)
         sqlite_vec.load(self.con)
