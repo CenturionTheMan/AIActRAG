@@ -21,7 +21,7 @@ from sentence_transformers import SentenceTransformer
 import sqlite3
 import sqlite_vec
 
-log = logging.getLogger("ai_act_manager")
+log = logging.getLogger("build_db")
 
 TABLE_SECTIONS = "sections"
 TABLE_CHUNKS = "chunks"
