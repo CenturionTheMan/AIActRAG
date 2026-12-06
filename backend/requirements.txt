@@ -9,3 +9,5 @@ types-lxml
 sqlite-vec
 tabulate
 python-dotenv
+fastapi
+uvicorn

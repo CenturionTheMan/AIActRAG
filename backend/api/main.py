@@ -1,1 +1,7 @@
-"""FastAPI app: POST /chat -> retrieve sections, generate answer."""
+from fastapi import FastAPI
+
+app = FastAPI()
+
+@app.get("/")
+async def root():
+    return {"message": "Hello World"}
