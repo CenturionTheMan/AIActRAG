@@ -1,6 +1,6 @@
 PY := .venv/bin/python
 
-.PHONY: install download db frontend api dev-frontend
+.PHONY: install download db frontend api dev-frontend docker
 
 install:
 	$(PY) -m pip install -r backend/requirements.txt
@@ -22,3 +22,7 @@ api:
 
 dev-frontend:
 	cd frontend && npm run dev
+
+docker:
+	docker build -t ai-act-rag .
+	docker run --rm -p 8000:8000 --env-file .env ai-act-rag
