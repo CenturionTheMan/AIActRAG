@@ -13,8 +13,8 @@ WORKDIR /app
 RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
 COPY backend/requirements.txt backend/
 RUN pip install --no-cache-dir -r backend/requirements.txt
-# Bake the embedding model into the image so startup doesn't download it (must match the "model" setting in data/ai_act.db)
-RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-small-en-v1.5')"
+# Bake the embedding and reranker models into the image so startup doesn't download it (embedding must match the "model" setting in data/ai_act.db, reranker the Retriever default)
+RUN python -c "from sentence_transformers import CrossEncoder, SentenceTransformer; SentenceTransformer('BAAI/bge-small-en-v1.5'); CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')"
 COPY backend/ backend/
 COPY data/ai_act.db data/
 COPY --from=frontend /app/frontend/dist frontend/dist

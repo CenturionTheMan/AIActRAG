@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
-from rag.retriever import Retriever
+from rag.retriever import Retriever, to_sections
 from rag.generator import generate, rewrite_query
 
 retriever = Retriever(Path(__file__).resolve().parents[2] / "data/ai_act.db", query_prompt="Represent this sentence for searching relevant passages: ")
@@ -62,7 +62,8 @@ async def ask_llm(req: AskRequest, request: Request):
     _check_quota(request.client.host)
     history = [m.model_dump() for m in req.history]
     query = await run_in_threadpool(rewrite_query, req.prompt, history)
-    docs = await run_in_threadpool(retriever.get_documents_hybrid, query, req.top_k)
+    chunks = await run_in_threadpool(retriever.get_documents_reranked, query, req.top_k)
+    docs = to_sections(chunks)
     try:
         answer = await run_in_threadpool(generate, docs, req.prompt, history)
     except RuntimeError as e:  # all models busy or API key missing

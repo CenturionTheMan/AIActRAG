@@ -79,14 +79,14 @@ def _call_gemini(system: str, messages: List[dict], models: tuple) -> str:
 if __name__ == "__main__":
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make backend/ importable when run as a plain script
-    from rag.retriever import Retriever
+    from rag.retriever import Retriever, to_sections
 
     retriever = Retriever(Path(__file__).resolve().parents[2] / "data/ai_act.db",
                           query_prompt="Represent this sentence for searching relevant passages: ")
     history = []
     for question in ["Which AI practices are prohibited?", "What are the penalties for breaking those rules?"]:
         query = rewrite_query(question, history)
-        docs = retriever.get_documents_hybrid(query)
+        docs = to_sections(retriever.get_documents_reranked(query))
         answer = generate(docs, question, history)
         print(f"Q: {question}\nSearch query: {query}\nSections: {[d['path'] for d in docs]}\nA: {answer}\n")
         history += [{"role": "user", "message": question}, {"role": "model", "message": answer}]

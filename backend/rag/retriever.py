@@ -5,10 +5,10 @@ from pathlib import Path
 from typing import List
 
 import sqlite_vec
-from sentence_transformers import SentenceTransformer
+from sentence_transformers import CrossEncoder, SentenceTransformer
 
 class Retriever:
-    def __init__(self, db_path: Path, query_prompt: str):
+    def __init__(self, db_path: Path, query_prompt: str, reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"):
         # API runs queries on worker threads; safe since SQLite is serialized (threadsafety 3) and we only read
         self.con = sqlite3.connect(db_path, check_same_thread=False)
         self.query_prompt = query_prompt
@@ -18,6 +18,7 @@ class Retriever:
         self.settings = {k: json.loads(v) for k, v in self.con.execute("SELECT key, value FROM settings")}
         self.model = SentenceTransformer(self.settings["model"])
         self.n_chunks = self.con.execute("SELECT count(*) FROM chunks").fetchone()[0]
+        self.reranker = CrossEncoder(reranker_model)
     
     def _embed(self, query: str) -> bytes:
         return self.model.encode(query, prompt=self.query_prompt, normalize_embeddings=True).astype("float32").tobytes()
@@ -28,54 +29,74 @@ class Retriever:
     def get_model_name(self):
         return self.settings["model"]
 
+    def _to_dicts(self, rows) -> List[dict]:
+        return [{
+            "chunk_id": r[0],
+            "section_id": r[1],
+            "path": r[2],
+            "text": r[3],  # whole section, what the LLM gets
+            "chunk_text": r[4],  # the chunk that matched, what search and reranker see
+            "score": r[5],
+            "unit_id": r[6],
+            } for r in rows]
+
     def find_documents_dense(self, query: str, top_k: int = 5) -> List[dict]:
         rows = self.con.execute('''
-            SELECT s.section_id, s.path, s.section_text, 1 - MIN(v.distance) AS score, c.unit_id
-            FROM (SELECT rowid, distance FROM chunks_vec WHERE embedding MATCH ? AND k = ?) v
+            SELECT c.id, c.section_id, s.path, s.section_text, c.text_embed, 1 - v.distance AS score, c.unit_id
+            FROM chunks_vec v
             JOIN chunks c ON c.id = v.rowid
             JOIN sections s ON s.section_id = c.section_id
-            GROUP BY s.section_id
-            ORDER BY score DESC
-            LIMIT ?
-        ''', (self._embed(query), min(top_k * 71, self.n_chunks), top_k))
-        return [{
-            "section_id": r[0], 
-            "path": r[1],
-            "text": r[2],
-            "score": r[3], 
-            "unit_id": r[4],
-            } for r in rows]
-        
+            WHERE v.embedding MATCH ? AND v.k = ?
+            ORDER BY v.distance
+        ''', (self._embed(query), top_k))
+        return self._to_dicts(rows)
+
     def get_documents_sparse(self, query: str, top_k: int = 5) -> List[dict]:
         match = self._tokenize_for_bm25(query)
         if not match:
             return []
-        
+
         rows = self.con.execute('''
-            SELECT s.section_id, s.path, s.section_text, MIN(f.rank) AS score, c.unit_id
-            FROM (SELECT rowid, rank FROM chunks_fts WHERE chunks_fts MATCH ?) f        -- rank = bm25() by default
-            JOIN chunks c on c.id = f.rowid 
+            SELECT c.id, c.section_id, s.path, s.section_text, c.text_embed, bm25(chunks_fts) AS score, c.unit_id
+            FROM chunks_fts
+            JOIN chunks c ON c.id = chunks_fts.rowid
             JOIN sections s ON s.section_id = c.section_id
-            GROUP BY s.section_id
+            WHERE chunks_fts MATCH ?
             ORDER BY score
             LIMIT ?
             ''', (match, top_k))
-        return [{
-            "section_id": r[0], 
-            "path": r[1],
-            "text": r[2],
-            "score": r[3], 
-            "unit_id": r[4],
-            } for r in rows]
+        return self._to_dicts(rows)
 
     def get_documents_hybrid(self, query: str, top_k: int = 5, candidates: int = 50, rrf_k: int = 60) -> List[dict]:
         """
-        Reciprocal rank fusion of dense and sparse results: score = sum of 1 / (rrf_k + rank).
+        Reciprocal rank fusion of dense and sparse chunk results: score = sum of 1 / (rrf_k + rank).
         Ranks, not raw scores, are fused because cosine (higher = better) and bm25 (lower = better) are not comparable.
         """
         fused = {}
         for docs in (self.find_documents_dense(query, candidates), self.get_documents_sparse(query, candidates)):
             for rank, doc in enumerate(docs, 1):
-                hit = fused.setdefault(doc["section_id"], {**doc, "score": 0.0})  # keeps dense unit_id when both found it
+                hit = fused.setdefault(doc["chunk_id"], {**doc, "score": 0.0})
                 hit["score"] += 1 / (rrf_k + rank)
         return sorted(fused.values(), key=lambda d: d["score"], reverse=True)[:top_k]
+
+    def get_documents_reranked(self, query: str, top_k: int = 5, candidates: int = 80) -> List[dict]:
+        """
+        Hybrid search for candidate chunks, then a cross-encoder scores each (query, chunk) pair and picks top_k.
+        """
+        docs = self.get_documents_hybrid(query, top_k=max(candidates, top_k))
+        if not docs:
+            return []
+        scores = self.reranker.predict([(query, d["chunk_text"]) for d in docs])
+        for d, s in zip(docs, scores):
+            d["score"] = float(s)
+        return sorted(docs, key=lambda d: d["score"], reverse=True)[:top_k]
+
+
+def to_sections(chunks: List[dict]) -> List[dict]:
+    """
+    One entry per section, in order of its best chunk: whole sections are sent to the LLM, so duplicates are dropped.
+    """
+    best = {}
+    for c in chunks:
+        best.setdefault(c["section_id"], c)
+    return list(best.values())
