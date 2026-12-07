@@ -15,7 +15,7 @@ API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:gener
 ANSWER_MODELS = ("gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 REWRITE_MODELS = ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
 # Seconds; rewrite + answer stay under Cloudflare's 100 s proxy timeout
-MODEL_TIMEOUT = 15
+MODEL_TIMEOUT = 25
 ANSWER_BUDGET = 75
 REWRITE_BUDGET = 15
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
