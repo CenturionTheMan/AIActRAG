@@ -1,13 +1,7 @@
-requests 
-beautifulsoup4 
-lxml 
-sentence_transformers
-pandas
-rank_bm25
-matplotlib
-types-lxml
-sqlite-vec
-tabulate
-python-dotenv
-fastapi
-uvicorn
+# API runtime only (what the Docker image installs); torch is installed separately in the Dockerfile
+fastapi==0.165.2
+uvicorn==0.55.0
+requests==2.34.2
+python-dotenv==1.2.4
+sentence-transformers==6.3.0
+sqlite-vec==0.1.9

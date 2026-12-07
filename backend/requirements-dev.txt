@@ -1,0 +1,9 @@
+# Ingest scripts and evaluation notebooks
+-r requirements.txt
+beautifulsoup4==4.15.0
+lxml==6.2.1
+types-lxml==2026.2.16
+pandas==3.1.2
+matplotlib==3.11.2
+rank-bm25==0.2.2
+tabulate==0.10.0

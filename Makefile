@@ -3,7 +3,7 @@ PY := .venv/bin/python
 .PHONY: install download db frontend api dev-frontend docker
 
 install:
-	$(PY) -m pip install -r backend/requirements.txt
+	$(PY) -m pip install -r backend/requirements-dev.txt
 	cd frontend && npm install
 
 # Fetch the latest AI Act from EUR-Lex into data/xml

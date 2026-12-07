@@ -1,3 +1,4 @@
+import logging
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -22,12 +23,16 @@ GLOBAL_DAILY_LIMIT = 450
 _day, _questions = None, Counter()
 
 
-def _check_quota(ip: str):
+def _roll_day():
     global _day
     today = datetime.now(ZoneInfo("America/Los_Angeles")).date()  # Gemini quotas reset at midnight Pacific
     if today != _day:
         _day = today
         _questions.clear()
+
+
+def _check_quota(ip: str):
+    _roll_day()
     if _questions.total() >= GLOBAL_DAILY_LIMIT:
         raise HTTPException(429, "Daily demo limit reached, try again tomorrow")
     if _questions[ip] >= IP_DAILY_LIMIT:
@@ -46,10 +51,11 @@ class AskRequest(BaseModel):
     top_k: int = Field(5, ge=1, le=20)
 
 
-@app.get("/documents")
-async def get_documents(query:str, top_k:int=Query(5, ge=1, le=50)):
-    return await run_in_threadpool(retriever.find_documents_dense, query, top_k)
-
+@app.get("/quota")
+async def quota(request: Request):
+    _roll_day()
+    return {"user_used": _questions[request.client.host], "user_max": IP_DAILY_LIMIT,
+            "global_used": _questions.total(), "global_max": GLOBAL_DAILY_LIMIT}
 
 @app.post("/ask_llm")
 async def ask_llm(req: AskRequest, request: Request):
@@ -60,9 +66,12 @@ async def ask_llm(req: AskRequest, request: Request):
     try:
         answer = await run_in_threadpool(generate, docs, req.prompt, history)
     except RuntimeError as e:  # all models busy or API key missing
+        _questions[request.client.host] -= 1  # no answer, so the question doesn't count
         raise HTTPException(503, str(e))
     except (requests.RequestException, KeyError) as e:  # Gemini error response, or reply blocked (no content)
-        raise HTTPException(502, f"Gemini request failed: {e!r}")
+        _questions[request.client.host] -= 1
+        logging.getLogger("uvicorn.error").error("Gemini request failed: %r", e)  # details stay in server logs
+        raise HTTPException(502, "The AI service failed to answer, please try again later")
     return {"answer": answer, "docs": docs}
 
 

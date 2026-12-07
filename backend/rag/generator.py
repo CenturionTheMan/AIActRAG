@@ -29,7 +29,8 @@ REWRITE_PROMPT = (
 
 def _api_key() -> str:
     load_dotenv(ENV_FILE)
-    if key := os.environ.get("Gemini_API_Key"):
+    # docker --env-file keeps quotes that python-dotenv would strip
+    if key := os.environ.get("Gemini_API_Key", "").strip().strip("'\""):
         return key
     raise RuntimeError("Gemini_API_Key not set in environment or .env")
 
@@ -69,7 +70,8 @@ def _call_gemini(system: str, messages: List[dict], models: tuple) -> str:
             continue
         if r.status_code in (429, 503):  # rate limited or overloaded: try the next model
             continue
-        r.raise_for_status()
+        if not r.ok:  # keep Gemini's reason, raise_for_status() drops the body
+            raise requests.HTTPError(f"{r.status_code} from {model}: {r.text[:500]}", response=r)
         return r.json()["candidates"][0]["content"]["parts"][0]["text"]
     raise RuntimeError(f"All Gemini models busy or timed out: {models}")
 
