@@ -1,6 +1,10 @@
+[![AI Act Assistant](https://img.shields.io/badge/AI%20Act%20Assistant-Live%20demo-blue)](https://aiact.michaldziedziak.com)
+
+
+
 # Introduction
 
-![](.github/readme_img/demo_ask.gif?raw=true)
+[![](.github/readme_img/demo_ask.gif?raw=true)](https://aiact.michaldziedziak.com)
 
 The AIActRAG project is a web application that answers questions about the
 [EU AI Act](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:02024R1689-20260727)
