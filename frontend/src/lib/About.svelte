@@ -10,7 +10,7 @@
 
   let faqs = $derived([
     { q: 'What is this tool?', a: 'A chat assistant for the EU Artificial Intelligence Act. When you ask a question, it first finds the most relevant passages of the regulation, then an LLM writes an answer based on those passages and cites them.' },
-    { q: 'What does "Show sources" do?', a: 'It lists the exact passages retrieved for your question - article, recital or annex point - with their similarity score and a link to EUR-Lex. Use it to check whether the answer is backed by the text.' },
+    { q: 'What does "Show sources" do?', a: 'It lists the exact passages retrieved for your question - article, recital or annex point - with their relevance score and a link to EUR-Lex. Use it to check whether the answer is backed by the text.' },
     { q: 'Can I rely on the answers?', a: 'No. The model can make mistakes and the retrieval step can miss relevant provisions. Answers are for orientation only and are not legal advice.' },
     { q: 'Why is there a daily limit?', a: `Every question uses a shared LLM quota. Each visitor gets ${userMax} questions per day, and all visitors share a common pool of ${globalMax} questions per day. Both counters reset at midnight Pacific time.` },
     { q: 'How do you count my requests without an account?', a: 'By IP address, held only in server memory for the current day. Nothing is written to disk and the counters are cleared every day.' },

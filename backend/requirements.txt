@@ -1,4 +1,4 @@
-# API runtime only (what the Docker image installs); torch is installed separately in the Dockerfile
+# API runtime only (what the Docker image installs), torch is installed separately in the Dockerfile
 fastapi==0.165.2
 uvicorn==0.55.0
 requests==2.34.2

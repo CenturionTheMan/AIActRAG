@@ -86,7 +86,7 @@ if __name__ == "__main__":
     history = []
     for question in ["Which AI practices are prohibited?", "What are the penalties for breaking those rules?"]:
         query = rewrite_query(question, history)
-        docs = retriever.find_documents_dense(query)
+        docs = retriever.get_documents_hybrid(query)
         answer = generate(docs, question, history)
         print(f"Q: {question}\nSearch query: {query}\nSections: {[d['path'] for d in docs]}\nA: {answer}\n")
         history += [{"role": "user", "message": question}, {"role": "model", "message": answer}]

@@ -103,7 +103,7 @@
                     <div class="src-head">
                       <span class="mono ref">{l.ref}</span>
                       <span class="title">{l.title}</span>
-                      <span class="mono score">score {d.score.toFixed(2)}</span>
+                      <span class="mono score">score {d.score.toFixed(3)}</span>
                     </div>
                     <p class="serif">{d.text}</p>
                     <a href="{EURLEX}#{d.section_id}" target="_blank" rel="noreferrer">Open in EUR-Lex</a>

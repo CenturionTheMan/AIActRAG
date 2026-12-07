@@ -62,7 +62,7 @@ async def ask_llm(req: AskRequest, request: Request):
     _check_quota(request.client.host)
     history = [m.model_dump() for m in req.history]
     query = await run_in_threadpool(rewrite_query, req.prompt, history)
-    docs = await run_in_threadpool(retriever.find_documents_dense, query, req.top_k)
+    docs = await run_in_threadpool(retriever.get_documents_hybrid, query, req.top_k)
     try:
         answer = await run_in_threadpool(generate, docs, req.prompt, history)
     except RuntimeError as e:  # all models busy or API key missing

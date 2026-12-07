@@ -59,7 +59,7 @@ def render_text(element: etree._Element, init_depth:int = 0) -> str:
             if child.tag not in ("text", "heading", "refs", "title", "amendments") and isinstance(child.tag, str):
                 walk(child, depth + 1)
     walk(element, init_depth)
-    text = "\n".join(line for line in lines if re.search(r"\w", line))  # drops "—————" (deleted provisions)
+    text = "\n".join(line for line in lines if re.search(r"\w", line))  # drops "—————"
     return text
 
 def calc_path(elem: etree._Element) -> str:
@@ -74,18 +74,31 @@ def calc_path(elem: etree._Element) -> str:
     return " > ".join(path)
 
 
-def make_texts_to_embed(unit: etree._Element, tokenizer, max_tokens: int, overlap: int = 50) -> list[str]:
-    """Header (path + lead-in) + text of the unit. A unit over max_tokens is cut, by size, into
-    windows that overlap by `overlap` tokens; every window gets the header."""
+def expand_chapter_refs(text: str, chapters: dict[str, str]) -> str:
+    """
+    'Chapter V' -> 'Chapter V (GENERAL-PURPOSE AI MODELS)', so a passage that only cites a chapter
+    by number still matches queries about its topic. References to other acts ('Chapter II of Regulation') are left alone.
+    """
+    def add_titles(m: re.Match) -> str:
+        titles = [chapters[n] for n in re.findall(r"[IVXL]+", m.group(0)) if n in chapters]
+        return f"{m.group(0)} ({'; '.join(titles)})" if titles else m.group(0)
+    return re.sub(r"\bChapters? [IVXL]+(?: and [IVXL]+)?\b(?! of (?:Regulation|Directive))", add_titles, text)
+
+
+def make_texts_to_embed(unit: etree._Element, tokenizer, max_tokens: int, chapters: dict[str, str], overlap: int = 50) -> list[str]:
+    """
+    Header (path + lead-in) + text of the unit. A unit over max_tokens is cut, by size, into
+    windows that overlap by `overlap` tokens; every window gets the header.
+    Chapter references in the lead-in and text are expanded with the chapter titles.
+    """
     sec = unit if unit.tag in ("article", "annex") else unit.getparent()
-    body = render_text(unit, 1)
+    body = expand_chapter_refs(render_text(unit, 1), chapters)
     if not re.search(r"\w", body):
         return []  # '—————' placeholder of a deleted provision
-    # a point alone lacks its subject ('Providers ... shall:'), so add the lead-in sentence above it
     lead_in = unit.getprevious() if unit.tag == "point" else None
     while lead_in is not None and lead_in.tag != "subparagraph":
         lead_in = lead_in.getprevious()
-    lead = f"{render_text(lead_in, 1)}\n" if lead_in is not None else ""
+    lead = f"{expand_chapter_refs(render_text(lead_in, 1), chapters)}\n" if lead_in is not None else ""
     header = f"{calc_path(sec)}\n{lead}" if unit is not sec else f"{calc_path(sec.getparent())}\n"
 
     budget = max_tokens - len(tokenizer(header)["input_ids"])  # header count includes special tokens
@@ -103,7 +116,8 @@ def make_texts_to_embed(unit: etree._Element, tokenizer, max_tokens: int, overla
 
 def build_law_chunks(xml_path: Path, model: SentenceTransformer, max_tokens: int = 512) -> Tuple[List, List]:
     root: etree._Element = etree.parse(str(xml_path)).getroot()
-    
+    chapters = {c.get("num"): (c.findtext("heading") or "").strip() for c in root.iter("chapter")}
+
     chunks = []
     sections = []
     sections_ids = set()
@@ -126,7 +140,7 @@ def build_law_chunks(xml_path: Path, model: SentenceTransformer, max_tokens: int
             })
             sections_ids.add(section_id)
 
-        for text_to_embed in make_texts_to_embed(unit, model.tokenizer, max_tokens):
+        for text_to_embed in make_texts_to_embed(unit, model.tokenizer, max_tokens, chapters):
             tokens_amt = len(model.tokenizer(text_to_embed)["input_ids"])
             chunks.append({
                 "section_id": section_id,
@@ -199,7 +213,6 @@ def create_db(db_path: Path, sections, chunks, settings: dict):
 
     create_search_tables(connection, settings["dimension"])
 
-    # values as JSON, so numbers and booleans keep their type when read back
     cursor.execute(f"CREATE TABLE {TABLE_SETTINGS} (key TEXT PRIMARY KEY, value TEXT);")
     cursor.executemany(f"INSERT INTO {TABLE_SETTINGS} (key, value) VALUES (?, ?);", [(k, json.dumps(v)) for k, v in settings.items()])
 
@@ -210,10 +223,16 @@ def create_db(db_path: Path, sections, chunks, settings: dict):
 
 def create_search_tables(connection: sqlite3.Connection, dimension: int):
     """Vector index (sqlite-vec, cosine) and full-text index (FTS5, for BM25) over the chunks table, keyed by chunks.id."""
+    # VECTOR INDEX
     connection.execute(f"CREATE VIRTUAL TABLE {TABLE_CHUNKS}_vec USING vec0(embedding float[{dimension}] distance_metric=cosine);")
     connection.execute(f"INSERT INTO {TABLE_CHUNKS}_vec (rowid, embedding) SELECT id, embedding FROM {TABLE_CHUNKS};")
-    connection.execute(f"CREATE VIRTUAL TABLE {TABLE_CHUNKS}_fts USING fts5(text_embed, content='{TABLE_CHUNKS}', content_rowid='id');")
-    connection.execute(f"INSERT INTO {TABLE_CHUNKS}_fts ({TABLE_CHUNKS}_fts) VALUES ('rebuild');")
+    
+    # FTS5 INDEX (for BM25)
+    connection.execute(f'''
+                       CREATE VIRTUAL TABLE {TABLE_CHUNKS}_fts 
+                       USING FTS5(text_embed, content='{TABLE_CHUNKS}', content_rowid='id', tokenize='porter unicode61');
+                       ''')
+    connection.execute(f"INSERT INTO {TABLE_CHUNKS}_fts({TABLE_CHUNKS}_fts) VALUES ('rebuild');")
 
 
 # --------------------------------- CLI ---------------------------------
