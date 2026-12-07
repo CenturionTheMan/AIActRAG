@@ -1,4 +1,4 @@
-[![AI Act Assistant](https://img.shields.io/badge/AI%20Act%20Assistant-Live%20demo-blue)](https://aiact.michaldziedziak.com)
+[![AI Act Assistant](.github/readme_img/live_demo_badge.svg)](https://aiact.michaldziedziak.com)
 
 
 
