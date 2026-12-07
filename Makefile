@@ -25,4 +25,4 @@ dev-frontend:
 
 docker:
 	docker build -t ai-act-rag .
-	docker run --rm -p 8000:8000 --env-file .env ai-act-rag
+	docker run --rm -p 127.0.0.1:8000:8000 --env-file .env ai-act-rag

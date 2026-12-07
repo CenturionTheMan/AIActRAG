@@ -21,4 +21,6 @@ COPY --from=frontend /app/frontend/dist frontend/dist
 WORKDIR /app/backend
 EXPOSE 8000
 # Gemini_API_Key comes from the environment (docker run --env-file .env)
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+# X-Forwarded-For is trusted only from Docker's private range (cloudflared/proxy on the host or a compose network);
+# a public client's header is ignored, so the per-IP limit can't be bypassed by spoofing it
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "172.16.0.0/12"]

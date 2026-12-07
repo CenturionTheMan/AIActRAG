@@ -83,7 +83,10 @@ class Retriever:
         """
         Hybrid search for candidate chunks, then a cross-encoder scores each (query, chunk) pair and picks top_k.
         """
-        docs = self.get_documents_hybrid(query, top_k=max(candidates, top_k))
+        return self.rerank(query, self.get_documents_hybrid(query, top_k=max(candidates, top_k)), top_k)
+
+    def rerank(self, query: str, docs: List[dict], top_k: int = 5) -> List[dict]:
+        """Cross-encoder scores each (query, chunk) pair; returns the top_k docs by that score."""
         if not docs:
             return []
         scores = self.reranker.predict([(query, d["chunk_text"]) for d in docs])

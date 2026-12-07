@@ -2,7 +2,7 @@
   import { tick } from 'svelte'
   import { fly, slide } from 'svelte/transition'
   import { markdown } from './markdown.ts'
-  import type { Doc, Message, Quota } from './types.ts'
+  import type { Doc, Message, Quota, Step } from './types.ts'
 
   let { quota, onAsked }: { quota: Quota | null; onAsked: () => void } = $props()
 
@@ -11,13 +11,15 @@
     'Do I have to label AI-generated images?',
     'When do the rules for general-purpose AI models apply?',
   ]
-  const EURLEX = 'https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202401689'
+  // the consolidated version the db is built from (data/xml/ai_act.info.md): update after `make download`
+  const EURLEX = 'https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:02024R1689-20260727'
 
   // sessionStorage: history survives FAQ navigation and reloads, cleared when the tab closes
   let messages = $state<Message[]>(JSON.parse(sessionStorage.getItem('chat') ?? '[]'))
   $effect(() => sessionStorage.setItem('chat', JSON.stringify(messages)))
   let input = $state('')
   let loading = $state(false)
+  let steps = $state<Step[]>([])
   let error = $state('')
   let limitHit = $state(false)
 
@@ -34,11 +36,15 @@
   async function ask(text = input) {
     const prompt = text.trim()
     if (!prompt || loading || blocked) return
+    // failed answers (and their questions) are notices, not conversation, so Gemini never sees them
+    const failed = (m?: Message) => m?.role === 'model' && !!m.failed
+    const kept = messages.filter((m, i) => !failed(m) && !failed(messages[i + 1]))
     // limits must match AskRequest in backend/api/main.py (20 messages, 4000 chars each), else 422
-    const history = messages.slice(-20).map(({ role, message }) => ({ role, message: message.slice(0, 4000) }))
+    const history = kept.slice(-20).map(({ role, message }) => ({ role, message: message.slice(0, 4000) }))
     messages.push({ role: 'user', message: prompt })
     input = ''
     error = ''
+    steps = []
     loading = true
     await tick()
     scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' })
@@ -48,10 +54,20 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt, history }),
       })
-      const data = await r.json().catch(() => ({}))
       if (r.status === 429) limitHit = true
-      if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `Request failed (${r.status})`)
-      messages.push({ role: 'model', message: data.answer, docs: data.docs as Doc[], open: false })
+      if (!r.ok || !r.body) {  // quota/validation errors come as plain JSON before any streaming
+        const data = await r.json().catch(() => ({}))
+        throw new Error(typeof data.detail === 'string' ? data.detail : `Request failed (${r.status})`)
+      }
+      const data = await readEvents(r.body)
+      if (data.answer !== undefined) {
+        messages.push({ role: 'model', message: data.answer, docs: data.docs, open: false })
+      } else if (data.docs?.length) {
+        messages.push({ role: 'model', failed: true, docs: data.docs, open: true,
+          message: `**Google's AI service could not be reached**, so there is no written answer this time. ${data.error} These are the passages of the AI Act that best match your question; this question was not counted towards your daily limit.` })
+      } else {
+        throw new Error(data.error ?? 'The connection was lost before the answer arrived, please try again')
+      }
     } catch (e) {
       messages.pop()  // drop the unanswered question so history stays user/model pairs
       input = prompt
@@ -59,6 +75,25 @@
     } finally {
       loading = false
       onAsked()
+    }
+  }
+
+  // Reads /ask_llm's server-sent events: progress steps go to `steps`, the last event (answer or error) is returned
+  async function readEvents(body: ReadableStream<Uint8Array>): Promise<{ answer?: string; error?: string; docs: Doc[] }> {
+    const reader = body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) return { docs: [] }
+      buf += decoder.decode(value, { stream: true })
+      let end
+      while ((end = buf.indexOf('\n\n')) >= 0) {
+        const event = JSON.parse(buf.slice(0, end).replace(/^data: /, ''))
+        buf = buf.slice(end + 2)
+        if ('status' in event) steps.push(event)
+        else return event
+      }
     }
   }
 
@@ -83,7 +118,7 @@
         <article class="a" in:fly={{ y: 12, duration: 300 }}>
           <span class="avatar mono" aria-hidden="true">§</span>
           <div class="a-body">
-            <div class="answer serif">{@html markdown(m.message)}</div>
+            <div class="answer serif" class:failed={m.failed}>{@html markdown(m.message)}</div>
             <div class="actions">
               <button type="button" class="btn" aria-expanded={m.open} onclick={() => (m.open = !m.open)}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h12l4 4v12H4z"></path><path d="M8 12h8M8 16h6"></path></svg>
@@ -92,7 +127,7 @@
               <button type="button" class="icon-btn" aria-label="Copy answer" onclick={() => navigator.clipboard.writeText(m.message)}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V4H4v12h4"></path></svg>
               </button>
-              <span class="hint">Generated answer - may be incomplete or wrong.</span>
+              {#if !m.failed}<span class="hint">Generated answer - may be incomplete or wrong.</span>{/if}
             </div>
             {#if m.open}
               <div class="sources" transition:slide={{ duration: 300 }}>
@@ -119,7 +154,14 @@
     {#if loading}
       <article class="a" aria-live="polite">
         <span class="avatar mono" aria-hidden="true">§</span>
-        <p class="pending">Searching the AI Act and writing an answer...</p>
+        <ol class="steps">
+          {#each steps as s, i}
+            {@const current = i === steps.length - 1 && !s.warn}
+            <li class:warn={s.warn} class:current><span class="mark" aria-hidden="true">{s.warn ? '✕' : current ? '…' : '✓'}</span>{s.status}</li>
+          {:else}
+            <li class="current"><span class="mark" aria-hidden="true">…</span>Starting</li>
+          {/each}
+        </ol>
       </article>
     {/if}
   </section>
@@ -183,7 +225,15 @@
   .answer :global(ul), .answer :global(ol) { padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
   .answer :global(h4) { font-family: var(--sans); font-size: 15px; font-weight: 600; }
   .answer :global(code) { font-family: var(--mono); font-size: 14px; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; }
-  .pending { margin: 6px 0 0; font-size: 15px; color: var(--muted); }
+  .answer.failed { border: 1px solid #E6C9A8; background: #FBF1E6; color: #6B3306; border-radius: 10px; padding: 12px 16px; font-family: var(--sans); font-size: 15px; }
+  .steps { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
+  .steps li { display: flex; gap: 8px; }
+  .steps .mark { width: 14px; text-align: center; }
+  .steps .current { color: var(--ink); }
+  .steps .current .mark { animation: pulse 1.2s ease-in-out infinite; }
+  .steps .warn { color: var(--warn); }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+  @media (prefers-reduced-motion: reduce) { .steps .current .mark { animation: none; } }
 
   .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .btn { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid #C9CCD8; background: var(--surface); color: var(--accent-dark); font-size: 14px; font-weight: 500; }
