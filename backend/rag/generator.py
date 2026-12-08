@@ -9,12 +9,11 @@ import requests
 from dotenv import load_dotenv
 
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-# Free-tier models only (Pro returns 429 on the free tier; 2.5 models are retired, 404), best first.
-# Each has its own free daily quota, and any of them can be overloaded or take 30 s+ at peak times, hence the long chain.
-# 3.7/3.8 Flash also work but take 1-3 min per answer.
-ANSWER_MODELS = ("gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+
+ANSWER_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash")
 REWRITE_MODELS = ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
-# Seconds; rewrite + answer stay under Cloudflare's 100 s proxy timeout
+
+# rewrite + answer stay under max time (seconds)
 MODEL_TIMEOUT = 25
 ANSWER_BUDGET = 75
 REWRITE_BUDGET = 15

@@ -57,12 +57,16 @@
 
   {#if about}
     <About {quota} repoUrl={REPO_URL} />
-  {:else}
-    <Chat {quota} onAsked={loadQuota} />
   {/if}
+  <!-- kept mounted so an answer still arriving while the FAQ is open is not lost -->
+  <div class="chat" hidden={about}>
+    <Chat {quota} onAsked={loadQuota} />
+  </div>
 </div>
 
 <style>
+  /* no box of its own, so Chat's main still stretches inside .page and the input stays at the bottom */
+  .chat:not([hidden]) { display: contents; }
   .page { min-height: 100vh; display: flex; flex-direction: column; }
   header { border-bottom: 1px solid var(--line); background: var(--surface); }
   .bar { padding-top: 14px; padding-bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px; }

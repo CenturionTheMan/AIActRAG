@@ -109,6 +109,12 @@
         <h1 class="serif">Ask anything about the EU AI Act.</h1>
         <p>Answers are written from the official text of Regulation (EU) 2024/1689, with the passages they rely on.</p>
       </div>
+      <div class="card">
+        <h2>Try asking</h2>
+        {#each EXAMPLES as ex}
+          <button type="button" class="example" disabled={loading || blocked} onclick={() => ask(ex)}>{ex}</button>
+        {/each}
+      </div>
     {/if}
 
     {#each messages as m}
@@ -167,12 +173,6 @@
   </section>
 
   <aside>
-    <div class="card">
-      <h2>Try asking</h2>
-      {#each EXAMPLES as ex}
-        <button type="button" class="example" disabled={loading || blocked} onclick={() => ask(ex)}>{ex}</button>
-      {/each}
-    </div>
     {#if quota}
       <div class="card plain">
         <h2>Limits</h2>
