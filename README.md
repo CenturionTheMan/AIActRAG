@@ -1,7 +1,5 @@
 [![AI Act Assistant](.github/readme_img/live_demo_badge.svg)](https://aiact.michaldziedziak.com)
 
-
-
 # Introduction
 
 [![](.github/readme_img/demo_ask.gif?raw=true)](https://aiact.michaldziedziak.com)
@@ -70,7 +68,6 @@ flowchart LR
 The consolidated text of the Act (with all amendments) is downloaded from EUR-Lex.
 The HTML is parsed into a structured XML document, keeping the hierarchy of the law:
 chapters, sections, articles, paragraphs, points and annexes.
-Cross-references (for example "referred to in Article 6(2)") are detected and resolved to element ids.
 
 ### Chunking
 
@@ -128,7 +125,7 @@ A question counts as a **hit@k** when all of its required articles are among the
 ![](.github/readme_img/eval_hit_at_k.png?raw=true)
 
 | Method   | Dev hit@3 | Dev hit@5 | Dev hit@10 | Test hit@3 | Test hit@5 | Test hit@10 |
-|----------|-----------|-----------|------------|------------|------------|-------------|
+| -------- | --------- | --------- | ---------- | ---------- | ---------- | ----------- |
 | dense    | 84.1%     | 86.9%     | 91.7%      | 76.5%      | 78.4%      | 84.3%       |
 | bm25     | 80.7%     | 85.5%     | 91.0%      | 82.4%      | 84.3%      | 86.3%       |
 | hybrid   | 89.0%     | 90.3%     | 95.2%      | 80.4%      | 86.3%      | 90.2%       |
@@ -154,7 +151,7 @@ For comparison, dense search alone was also tested with the much larger
 (on a slightly older version of the question set, 193 questions):
 
 | Method                     | Dev hit@5 | Test hit@5 | Time per question (CPU) |
-|----------------------------|-----------|------------|-------------------------|
+| -------------------------- | --------- | ---------- | ----------------------- |
 | Qwen3-Embedding-0.6B dense | 92.4%     | 93.9%      | ~1.2 s                  |
 | bge-small dense            | 86.9%     | 78.4%      | ~0.01 s                 |
 | bge-small reranked         | 94.5%     | 90.2%      | ~0.6 s                  |
